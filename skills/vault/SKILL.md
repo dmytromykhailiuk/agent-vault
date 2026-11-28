@@ -132,15 +132,17 @@ Inputs by operation:
 Set the agent's working directory to `<repo_root>` where the agent supports it; otherwise the task's `Repo root:`
 line tells it where to run.
 
-- **Claude Code inside Herdr, main session** (`HERDR_ENV=1`, `HERDR_AGENT_DEPTH` empty or `0`, and the herdr-agent CLI
-  is found: `$HERDR_AGENT`, else `herdr-agent` on `PATH`, else `~/.claude/skills/herdr-agent/bin/herdr-agent`; if
+- **Claude Code inside Herdr, main session or orchestrator** (`HERDR_ENV=1`, and either `HERDR_AGENT_DEPTH` empty or
+  `0`, or `HERDR_AGENT_KIND` set to an orchestrator kind that may launch `vault`: main, triage, research, planner, design, critic,
+  verify; and the herdr-agent CLI is found: `$HERDR_AGENT`, else `herdr-agent` on `PATH`, else `~/.claude/skills/herdr-agent/bin/herdr-agent`; if
   none, use the next bullet): write the task to a file and, with the cwd set to `<repo_root>`, run one command:
   `"$HERDR_AGENT" run <role> --agent <listed agent> --model <model> --prompt-file <task file>` when `HERDR_AGENT` is
   set, otherwise the same command with `<herdr-agent>` written literally as its resolved absolute path. No `;`, `&&`
-  or variable prefix in front of it. `<role>` is `vault-keeper` or `vault-reviewer`; `<listed agent>` is the agent
+  or variable prefix in front of it. `<role>` is `vault-keeper` or `vault-reviewer` (the role name is what makes it a vault leaf); `<listed agent>` is the agent
   name as the agent list shows it (`agent-vault:vault-keeper` for a plugin install, `vault-keeper` otherwise).
   Add `--read-only` for `review` always, and for `search` only when the session is in plan mode; outside plan mode
-  `search` runs without it so its file-back step can edit notes. Run background ops with `run_in_background: true`.
+  `search` runs without it so its file-back step can edit notes. In an orchestrator the keeper is always a `vault`
+  leaf: herdr-agent infers kind `vault` from the role name, so pass no `--kind`, and never launch the keeper under another role name. Run background ops with `run_in_background: true`.
   Exit codes: `0` use stdout; `3` blocked, show the dialog to the user and ask, never approve it; `4` timeout,
   `<herdr-agent> wait <id> --close` later; `5` dead and `6` no result, report it; `7` api error, follow the printed
   hint or `<herdr-agent> send <id> --prompt continue --wait --close`.

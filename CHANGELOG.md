@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 — 2026-11-28
+
+- The vault skill launches `vault-keeper` / `vault-reviewer` through `herdr-agent run` also from Herdr
+  orchestrator agents (`HERDR_AGENT_KIND` set to main, triage, research, planner, design, critic or verify), not only
+  from the main session. The launch command passes no `--kind`: herdr-agents infers kind `vault` from the role names
+  `vault-keeper` / `vault-reviewer`, so it works with old and new herdr-agents.
+
 ## 0.3.0 — 2026-11-22
 
 - Vault schema 2 (`_meta.json` `schema: 2` for new vaults): `conventions/` (one rule per note, `level` must/should,
