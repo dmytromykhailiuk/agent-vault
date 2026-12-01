@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.2 — 2026-11-30
+
+- `vault graph` no longer freezes on filter changes: type and stale checkboxes only show/hide nodes and place new ones next to their linked notes instead of re-running the layout (7.7 s → ~5 ms with code files on the largest test vault). The initial layout and Re-layout use fcose from jsDelivr (cose fallback when it does not load); hover updates only the elements whose fading changes.
+
 ## 0.3.1 — 2026-11-28
 
 - The vault skill launches `vault-keeper` / `vault-reviewer` through `herdr-agent run` also from Herdr

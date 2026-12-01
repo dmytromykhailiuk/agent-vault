@@ -1,6 +1,6 @@
 {
   "name": "agent-vault",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Per-project knowledge vault for coding agents: a vault skill, keeper and reviewer agents, and a session-start hook.",
   "author": {
     "name": "dmytromykhailiuk"

@@ -47,6 +47,9 @@ key of `vault resolve` (when not null), otherwise skip the ledger baselines and 
 
    Every item cites evidence: a metric, a timestamp, a tool call, a finding id. No evidence → drop the item. At most
    5 "well" + 5 "badly" items.
+   When the digest shows several loops in one session (many `task-notification` prompts, wall time far above the
+   verify phase), judge efficiency by agent tokens, cost and verify-phase minutes; call main-session totals and the
+   ledger comparison non-comparable.
 4. **Root cause and remedy** for each "badly" item. Pick the level:
    - (a) **project lesson** (auto) — a rule for work in this repo → `lessons/` of the project, `scope: project`;
    - (b) **project knowledge gap** (auto) — missing or wrong how-to, gotcha or module knowledge → a guide, problem

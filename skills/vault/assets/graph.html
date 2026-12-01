@@ -137,6 +137,9 @@ code.path { font-size: 12px; }
 <section id="detail"></section>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.30.2/cytoscape.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/layout-base@2.0.1/layout-base.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cose-base@2.2.0/cose-base.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/cytoscape-fcose@2.2.0/cytoscape-fcose.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/12.0.2/marked.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/dompurify/3.1.6/purify.min.js"></script>
 <script>
@@ -184,6 +187,12 @@ const enabled = new Set(TYPES.filter((t) => !HIDDEN_BY_DEFAULT.has(t)));
 const typeInputs = new Map();
 let selectedId = null;
 let cy = null;
+let fcose = false;
+const placed = new Set();
+const ringUse = new Map();
+let faded = null;
+let hoverTarget = null;
+let focusFrame = 0;
 
 function header() {
   const m = DATA.meta;
@@ -211,7 +220,7 @@ function typeFilters() {
     typeInputs.set(t, row.querySelector("input"));
     row.querySelector("input").addEventListener("change", (ev) => {
       ev.target.checked ? enabled.add(t) : enabled.delete(t);
-      applyFilters(true);
+      applyFilters();
     });
     box.appendChild(row);
   }
@@ -270,16 +279,119 @@ function style() {
   return s;
 }
 
-function runLayout(fit = true) {
-  const visible = cy.elements().not(".hidden");
-  visible.layout({
-    name: "cose", animate: false, randomize: true, fit, padding: 40, nodeRepulsion: () => 60000,
-    idealEdgeLength: (e) => (e.hasClass("ref") ? 60 : 140), edgeElasticity: () => 60, gravity: 0.15,
+function layoutOptions() {
+  const idealEdgeLength = (e) => (e.hasClass("ref") ? 60 : 140);
+  if (fcose) {
+    return {
+      name: "fcose", quality: "default", randomize: true, animate: false, fit: true, padding: 40,
+      nodeDimensionsIncludeLabels: true, idealEdgeLength, nodeRepulsion: () => 150000,
+      edgeElasticity: () => 0.15, gravity: 0.25, numIter: 2500,
+    };
+  }
+  return {
+    name: "cose", animate: false, randomize: true, fit: true, padding: 40, nodeRepulsion: () => 60000,
+    idealEdgeLength, edgeElasticity: () => 60, gravity: 0.15,
     numIter: 1500, componentSpacing: 60, nodeDimensionsIncludeLabels: true,
-  }).run();
+  };
 }
 
-function applyFilters(relayout) {
+function runLayout() {
+  const visible = cy.elements().not(".hidden");
+  placed.clear();
+  ringUse.clear();
+  visible.layout(layoutOptions()).run();
+  visible.nodes().forEach((n) => placed.add(n.id()));
+}
+
+async function relayout() {
+  const btn = $("relayout");
+  btn.disabled = true;
+  btn.textContent = "Laying out…";
+  await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+  try {
+    runLayout();
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Re-layout";
+  }
+}
+
+function ringPoint(i, cx, cy0) {
+  const r = 40 + 10 * Math.sqrt(i);
+  const a = i * 2.39996;
+  return { r, x: cx + r * Math.cos(a), y: cy0 + r * Math.sin(a) };
+}
+
+function ringPosition(key, cx, cy0) {
+  const i = ringUse.get(key) || 0;
+  ringUse.set(key, i + 1);
+  return ringPoint(i, cx, cy0);
+}
+
+function positionNear(nb) {
+  let x = 0, y = 0;
+  const pts = nb.map((m) => { const p = m.position(); x += p.x; y += p.y; return p; });
+  const cx = x / nb.length, cy0 = y / nb.length;
+  const dist = pts.map((p) => Math.hypot(p.x - cx, p.y - cy0));
+  if (Math.max(...dist) <= 77) {
+    const key = nb.map((m) => m.id()).sort().join("\n");
+    const i = ringUse.get(key) || 0;
+    const p = ringPoint(i, cx, cy0);
+    if (pts.some((q) => Math.hypot(q.x - p.x, q.y - p.y) <= p.r)) {
+      ringUse.set(key, i + 1);
+      return p;
+    }
+  }
+  let best = 0;
+  for (let i = 1; i < nb.length; i++) {
+    if (dist[i] < dist[best] || (dist[i] === dist[best] && nb[i].id() < nb[best].id())) best = i;
+  }
+  return ringPosition(nb[best].id(), pts[best].x, pts[best].y);
+}
+
+function placeNew() {
+  const pending = cy.nodes().filter((n) => !n.hasClass("hidden") && !placed.has(n.id())).toArray();
+  if (!pending.length) return;
+  const anchored = cy.nodes().filter((n) => !n.hasClass("hidden") && placed.has(n.id()));
+  let center;
+  if (anchored.length) {
+    const bb = anchored.boundingBox({ includeLabels: false });
+    center = { x: (bb.x1 + bb.x2) / 2, y: (bb.y1 + bb.y2) / 2 };
+  } else {
+    const pan = cy.pan();
+    center = { x: (cy.width() / 2 - pan.x) / cy.zoom(), y: (cy.height() / 2 - pan.y) / cy.zoom() };
+  }
+  const nbrs = new Map();
+  for (const n of pending) nbrs.set(n.id(), n.neighborhood("node").filter((m) => !m.hasClass("hidden")).toArray());
+  const queued = new Set();
+  const queue = [];
+  const enqueue = (n) => { if (!queued.has(n.id())) { queued.add(n.id()); queue.push(n); } };
+  for (const n of pending) if (nbrs.get(n.id()).some((m) => placed.has(m.id()))) enqueue(n);
+  cy.batch(() => {
+    let next = 0;
+    let head = 0;
+    while (true) {
+      if (head === queue.length) {
+        while (next < pending.length && queued.has(pending[next].id())) next++;
+        if (next === pending.length) break;
+        const seed = pending[next];
+        queued.add(seed.id());
+        const p = ringPosition("\ncenter", center.x, center.y);
+        seed.position({ x: p.x, y: p.y });
+        placed.add(seed.id());
+        for (const m of nbrs.get(seed.id())) if (nbrs.has(m.id())) enqueue(m);
+        continue;
+      }
+      const n = queue[head++];
+      const p = positionNear(nbrs.get(n.id()).filter((m) => placed.has(m.id())));
+      n.position({ x: p.x, y: p.y });
+      placed.add(n.id());
+      for (const m of nbrs.get(n.id())) if (nbrs.has(m.id()) && !placed.has(m.id())) enqueue(m);
+    }
+  });
+}
+
+function applyFilterClasses() {
   const onlyStale = $("only-stale").checked;
   cy.batch(() => {
     cy.nodes().forEach((ele) => {
@@ -296,17 +408,39 @@ function applyFilters(relayout) {
     }
     cy.edges().forEach((e) => e.toggleClass("hidden", e.source().hasClass("hidden") || e.target().hasClass("hidden")));
   });
+}
+
+function applyFilters() {
+  applyFilterClasses();
   if (selectedId && cy.getElementById(selectedId).hasClass("hidden")) clearSelection();
-  if (relayout) runLayout();
+  placeNew();
+  refocus();
 }
 
 function focusOn(ele) {
+  const next = ele ? cy.elements().not(".hidden").not(ele.closedNeighborhood()) : cy.collection();
+  const prev = faded || cy.collection();
   cy.batch(() => {
-    cy.elements().removeClass("faded");
-    if (!ele) return;
-    const keep = ele.closedNeighborhood();
-    cy.elements().not(keep).addClass("faded");
+    prev.not(next).removeClass("faded");
+    next.not(prev).addClass("faded");
   });
+  faded = next;
+}
+
+function focusTarget() {
+  if (hoverTarget && !hoverTarget.removed() && !hoverTarget.hasClass("hidden")) return hoverTarget;
+  return selectedId ? cy.getElementById(selectedId) : null;
+}
+
+function refocus() {
+  if (focusFrame) { cancelAnimationFrame(focusFrame); focusFrame = 0; }
+  focusOn(focusTarget());
+}
+
+function scheduleFocus(target) {
+  hoverTarget = target;
+  if (focusFrame) return;
+  focusFrame = requestAnimationFrame(() => { focusFrame = 0; focusOn(focusTarget()); });
 }
 
 function reveal(id) {
@@ -316,10 +450,10 @@ function reveal(id) {
     enabled.add(n.type);
     if (typeInputs.has(n.type)) typeInputs.get(n.type).checked = true;
     $("only-stale").checked = false;
-    applyFilters(true);
+    applyFilters();
   } else if (cy.getElementById(id).hasClass("hidden")) {
     $("only-stale").checked = false;
-    applyFilters(true);
+    applyFilters();
   }
   return true;
 }
@@ -330,7 +464,7 @@ function select(id, center = true) {
   cy.elements().unselect();
   ele.select();
   selectedId = id;
-  focusOn(ele);
+  refocus();
   if (center) cy.animate({ center: { eles: ele }, zoom: Math.max(cy.zoom(), 1.1) }, { duration: 250 });
   renderDetail(nodesById.get(id));
   document.body.classList.add("has-selection");
@@ -341,7 +475,7 @@ function select(id, center = true) {
 function clearSelection() {
   selectedId = null;
   cy.elements().unselect();
-  focusOn(null);
+  refocus();
   document.body.classList.remove("has-selection");
   history.replaceState(null, "", location.pathname + location.search);
   renderOverview();
@@ -485,13 +619,18 @@ function init() {
   typeFilters();
   cy = cytoscape({ container: $("cy"), elements: elements(), style: style(), wheelSensitivity: 0.25,
                    minZoom: 0.1, maxZoom: 4, selectionType: "single", boxSelectionEnabled: false });
-  applyFilters(false);
+  fcose = typeof cytoscape("layout", "fcose") === "function";
+  if (!fcose && typeof cytoscapeFcose === "function") {
+    cytoscape.use(cytoscapeFcose);
+    fcose = typeof cytoscape("layout", "fcose") === "function";
+  }
+  applyFilterClasses();
   runLayout();
 
   cy.on("tap", "node", (ev) => select(ev.target.id(), false));
   cy.on("tap", (ev) => { if (ev.target === cy) clearSelection(); });
-  cy.on("mouseover", "node", (ev) => { focusOn(ev.target); $("cy").style.cursor = "pointer"; });
-  cy.on("mouseout", "node", () => { focusOn(selectedId ? cy.getElementById(selectedId) : null); $("cy").style.cursor = ""; });
+  cy.on("mouseover", "node", (ev) => { scheduleFocus(ev.target); $("cy").style.cursor = "pointer"; });
+  cy.on("mouseout", "node", () => { scheduleFocus(null); $("cy").style.cursor = ""; });
 
   $("detail").addEventListener("click", (ev) => {
     const a = ev.target.closest("[data-node]");
@@ -511,9 +650,9 @@ function init() {
       if (hits.length) select(hits[0].id);
     }
   });
-  $("only-stale").addEventListener("change", () => applyFilters(true));
+  $("only-stale").addEventListener("change", () => applyFilters());
   $("fit").addEventListener("click", () => cy.animate({ fit: { eles: cy.elements().not(".hidden"), padding: 40 } }, { duration: 250 }));
-  $("relayout").addEventListener("click", () => runLayout());
+  $("relayout").addEventListener("click", relayout);
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
       if (document.activeElement === $("search")) { $("search").value = ""; searchNotes(""); $("search").blur(); }
