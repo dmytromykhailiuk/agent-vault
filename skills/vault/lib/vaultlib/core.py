@@ -17,7 +17,7 @@ from . import gitutil as g
 VAULT_SCHEMA = 2
 SCHEMA = VAULT_SCHEMA
 SKILL_DIR = Path(__file__).resolve().parent.parent.parent
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 CONTRACT = 2
 CONTRACTS = (1, 2)
 CONTENT_TYPES = ("feature", "guide", "problem", "decision", "module", "lesson", "retro", "convention", "architecture",

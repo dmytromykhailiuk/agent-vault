@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.3 — 2026-12-01
+
+- `vault graph`: "Open in editor" on code files and "open" in a note's Code refs work again. A toolbar selector picks
+  the editor (WebStorm by default, Cursor, VS Code, Zed; remembered in localStorage), links use its URL scheme
+  (`jetbrains://web-storm/navigate/reference?project=…&path=…` for WebStorm) and the detail panel no longer blocks
+  `cursor:`, `jetbrains:` and `zed:` links.
+
 ## 0.3.2 — 2026-11-30
 
 - `vault graph` no longer freezes on filter changes: type and stale checkboxes only show/hide nodes and place new ones next to their linked notes instead of re-running the layout (7.7 s → ~5 ms with code files on the largest test vault). The initial layout and Re-layout use fcose from jsDelivr (cose fallback when it does not load); hover updates only the elements whose fading changes.

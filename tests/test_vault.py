@@ -1171,6 +1171,11 @@ class TestGraph(VaultTestCase):
         self.run_cli("commit", "-m", "init", "--stamp-all", "--synced")
         html, data = self.graph()
         self.assertNotIn("</script><script>alert(1)", html)
+        self.assertIn('<select id="editor"', html)
+        for editor in ("webstorm", "cursor", "vscode", "zed"):
+            self.assertIn(f'<option value="{editor}">', html)
+        self.assertIn("jetbrains://web-storm/navigate/reference?project=", html)
+        self.assertIn("https?:|vscode:|cursor:|jetbrains:|zed:|mailto:", html)
         notes = {n["id"]: n for n in data["nodes"] if n["kind"] == "note"}
         self.assertIn("demo/index", notes)
         self.assertFalse(any(n["type"] in ("hub", "log") for n in notes.values()))

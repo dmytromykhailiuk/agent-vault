@@ -58,7 +58,11 @@ button {
   font: inherit; font-size: 12px; padding: 5px 10px; border-radius: 6px; cursor: pointer;
   background: var(--panel); color: var(--text); border: 1px solid var(--border);
 }
-button:hover { border-color: var(--accent); }
+button:hover, select:hover { border-color: var(--accent); }
+.toolbar select {
+  font: inherit; font-size: 12px; padding: 4px 6px; border-radius: 6px; cursor: pointer;
+  background: var(--panel); color: var(--text); border: 1px solid var(--border);
+}
 #error { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; padding: 24px;
   text-align: center; color: var(--muted); }
 .badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
@@ -128,6 +132,12 @@ code.path { font-size: 12px; }
 </aside>
 <main id="graph-wrap">
   <div class="toolbar">
+    <select id="editor" title="Editor for code links" aria-label="Editor for code links">
+      <option value="webstorm">WebStorm</option>
+      <option value="cursor">Cursor</option>
+      <option value="vscode">VS Code</option>
+      <option value="zed">Zed</option>
+    </select>
     <button id="fit">Fit</button>
     <button id="relayout">Re-layout</button>
   </div>
@@ -486,9 +496,36 @@ function noteLink(id) {
   return `<span class="link" data-node="${esc(id)}">${esc(n ? n.title : id)}</span>`;
 }
 
+const EDITORS = ["webstorm", "cursor", "vscode", "zed"];
+const EDITOR_KEY = "vault-graph-editor";
+let editor = "webstorm";
+try {
+  const saved = localStorage.getItem(EDITOR_KEY);
+  if (EDITORS.includes(saved)) editor = saved;
+} catch (e) {}
+
+function setEditor(value) {
+  if (!EDITORS.includes(value)) return;
+  editor = value;
+  try { localStorage.setItem(EDITOR_KEY, value); } catch (e) {}
+  const n = selectedId ? nodesById.get(selectedId) : null;
+  if (n) {
+    const top = $("detail").scrollTop;
+    renderDetail(n);
+    $("detail").scrollTop = top;
+  }
+}
+
 function editorUrl(ref) {
   const root = DATA.meta.repo_root;
-  return root ? "vscode://file" + encodeURI(("/" + root + "/" + ref).replace(/\/+/g, "/")) : null;
+  if (!root) return null;
+  const abs = ("/" + root + "/" + ref).replace(/\/+/g, "/");
+  if (editor === "webstorm") {
+    const project = root.replace(/\/+$/, "").split("/").pop();
+    const rel = ref.replace(/^\/+/, "");
+    return `jetbrains://web-storm/navigate/reference?project=${encodeURIComponent(project)}&path=${encodeURIComponent(rel)}`;
+  }
+  return editor + "://file" + encodeURI(abs);
 }
 
 function renderMarkdown(body, broken) {
@@ -636,7 +673,7 @@ function init() {
     const a = ev.target.closest("[data-node]");
     if (!a) {
       const href = ev.target.closest("a[href]");
-      if (href && !/^(https?:|vscode:|mailto:)/i.test(href.getAttribute("href"))) ev.preventDefault();
+      if (href && !/^(https?:|vscode:|cursor:|jetbrains:|zed:|mailto:)/i.test(href.getAttribute("href"))) ev.preventDefault();
       if (href && /^https?:/i.test(href.getAttribute("href"))) { ev.preventDefault(); window.open(href.href, "_blank", "noopener"); }
       return;
     }
@@ -653,6 +690,8 @@ function init() {
   $("only-stale").addEventListener("change", () => applyFilters());
   $("fit").addEventListener("click", () => cy.animate({ fit: { eles: cy.elements().not(".hidden"), padding: 40 } }, { duration: 250 }));
   $("relayout").addEventListener("click", relayout);
+  $("editor").value = editor;
+  $("editor").addEventListener("change", (ev) => setEditor(ev.target.value));
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
       if (document.activeElement === $("search")) { $("search").value = ""; searchNotes(""); $("search").blur(); }
