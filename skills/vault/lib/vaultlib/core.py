@@ -17,7 +17,7 @@ from . import gitutil as g
 VAULT_SCHEMA = 2
 SCHEMA = VAULT_SCHEMA
 SKILL_DIR = Path(__file__).resolve().parent.parent.parent
-VERSION = "0.3.3"
+VERSION = "0.3.4"
 CONTRACT = 2
 CONTRACTS = (1, 2)
 CONTENT_TYPES = ("feature", "guide", "problem", "decision", "module", "lesson", "retro", "convention", "architecture",
@@ -380,10 +380,14 @@ def _claude_setting_in(path) -> str | None:
     return _clean(env.get(COMPAT_DIR_KEY)) if isinstance(env, dict) else None
 
 
-def _candidates(repo_root):
-    """(reader, path or env key) in priority order; first hit wins."""
-    if repo_root:
-        root = Path(repo_root)
+def _candidates(repo_root, main_root=None):
+    """(reader, path or env key) in priority order; first hit wins. A linked worktree reads its own files first,
+    then the main checkout's."""
+    roots = []
+    for r in (repo_root, main_root):
+        if r and Path(r) not in roots:
+            roots.append(Path(r))
+    for root in roots:
         yield _config_in, root / REPO_CONFIG["local"]
         yield _config_in, root / REPO_CONFIG["project"]
         yield _claude_setting_in, root / ".claude" / "settings.local.json"
@@ -394,11 +398,11 @@ def _candidates(repo_root):
     yield _claude_setting_in, claude_user_settings()
 
 
-def dir_setting(repo_root=None, explicit: str = None) -> tuple:
+def dir_setting(repo_root=None, explicit: str = None, main_root=None) -> tuple:
     """(template, source) for the vault dir; first hit wins."""
     if explicit:
         return explicit, "--vault-dir"
-    for reader, where in _candidates(repo_root):
+    for reader, where in _candidates(repo_root, main_root):
         if reader is None:
             v = _clean(os.environ.get(where))
             if v:
@@ -478,6 +482,7 @@ class Ctx:
     vault: Path | None  # vault root: the shared root, or the project dir itself
     cwd: Path
     repo_root: Path | None = None
+    main_root: Path | None = None
     remote_raw: str = ""
     remote: str = ""
     slug: str | None = None
@@ -573,6 +578,7 @@ class Ctx:
             "dir_source": self.dir_source,
             "vault_git": self.vault_git,
             "repo_root": str(self.repo_root) if self.repo_root else None,
+            "main_root": str(self.main_root) if self.main_root else None,
             "remote": self.remote,
             "default_branch": self.default_branch,
             "branch": self.branch,
@@ -645,6 +651,7 @@ def resolve(cwd=None, project: str = None, vault_dir: str = None) -> Ctx:
     ctx.repo_root = g.toplevel(cwd_p)
     if ctx.repo_root:
         ctx.repo_root = ctx.repo_root.resolve()
+        ctx.main_root = g.main_worktree_root(ctx.repo_root) or ctx.repo_root
         ctx.remote_raw = g.remote_url(ctx.repo_root)
         ctx.remote = g.normalize_remote(ctx.remote_raw)
 
@@ -653,12 +660,12 @@ def resolve(cwd=None, project: str = None, vault_dir: str = None) -> Ctx:
         ctx.layout, ctx.vault = "repo", ctx.repo_root
         ctx.dir_setting, ctx.dir_source = str(ctx.repo_root), "cwd"
         ctx.slug, ctx.matched = str(read_meta(ctx.repo_root).get("slug") or ctx.repo_root.name), True
-        ctx.repo_root, ctx.remote, ctx.remote_raw = None, "", ""
+        ctx.repo_root, ctx.main_root, ctx.remote, ctx.remote_raw = None, None, "", ""
     else:
-        ctx.dir_setting, ctx.dir_source = dir_setting(ctx.repo_root, vault_dir)
+        ctx.dir_setting, ctx.dir_source = dir_setting(ctx.repo_root, vault_dir, ctx.main_root)
         root_t = shared_root(ctx.dir_setting)
         if root_t is not None:
-            ctx.vault = expand_dir(root_t, None, ctx.repo_root or cwd_p)
+            ctx.vault = expand_dir(root_t, None, ctx.main_root or ctx.repo_root or cwd_p)
             project = _resolve_shared(ctx, project)
         elif project == HARNESS:
             ctx.vault = harness_root()
@@ -668,20 +675,21 @@ def resolve(cwd=None, project: str = None, vault_dir: str = None) -> Ctx:
             _resolve_repo(ctx, project)
     if is_pseudo(ctx.slug):
         # A pseudo-project belongs to no repo, wherever it is resolved from.
-        ctx.repo_root, ctx.remote, ctx.remote_raw = None, "", ""
+        ctx.repo_root, ctx.main_root, ctx.remote, ctx.remote_raw = None, None, "", ""
 
     if ctx.matched:
         ctx.meta = read_meta(ctx.project_dir)
         belongs = bool(ctx.repo_root) and (
             ctx.remote in [str(r).lower() for r in ctx.meta.get("remotes", [])]
-            or _path_match(ctx.meta.get("paths"), ctx.repo_root)
+            or _path_match(ctx.meta.get("paths"), ctx.repo_root, ctx.main_root)
         )
         if (project or not ctx.repo_root) and not belongs:
-            ctx.repo_root = None
+            ctx.repo_root = ctx.main_root = None
             for p in ctx.meta.get("paths", []):
                 top = g.toplevel(Path(p).expanduser())
                 if top:
                     ctx.repo_root = top.resolve()
+                    ctx.main_root = g.main_worktree_root(ctx.repo_root) or ctx.repo_root
                     ctx.remote_raw = g.remote_url(ctx.repo_root)
                     ctx.remote = g.normalize_remote(ctx.remote_raw)
                     break
@@ -743,7 +751,7 @@ def _resolve_shared(ctx: Ctx, project):
             rel = cwd_p.relative_to(vault.resolve())
             if rel.parts and (vault / rel.parts[0] / "_meta.json").exists():
                 project = rel.parts[0]
-                ctx.repo_root, ctx.remote, ctx.remote_raw = None, "", ""
+                ctx.repo_root, ctx.main_root, ctx.remote, ctx.remote_raw = None, None, "", ""
         except ValueError:
             pass
     if project:
@@ -756,11 +764,11 @@ def _resolve_shared(ctx: Ctx, project):
                 ctx.slug, ctx.matched = slug, True
                 return None
     for slug, meta in projects:
-        if _path_match(meta.get("paths"), ctx.repo_root, cwd_p):
+        if _path_match(meta.get("paths"), ctx.main_root, ctx.repo_root, cwd_p):
             ctx.slug, ctx.matched = slug, True
             return None
     if ctx.repo_root or ctx.remote:
-        base = ctx.remote.rsplit("/", 1)[-1] if ctx.remote else ctx.repo_root.name
+        base = ctx.remote.rsplit("/", 1)[-1] if ctx.remote else (ctx.main_root or ctx.repo_root).name
         slug = slugify(base)
         n = 2
         while (vault / slug / "_meta.json").exists():
@@ -772,12 +780,13 @@ def _resolve_shared(ctx: Ctx, project):
 
 def _resolve_repo(ctx: Ctx, project) -> None:
     """Per-repo / fixed dir: the template names this project's vault directly."""
-    base = ctx.remote.rsplit("/", 1)[-1] if ctx.remote else (ctx.repo_root.name if ctx.repo_root else None)
+    base_root = ctx.main_root or ctx.repo_root
+    base = ctx.remote.rsplit("/", 1)[-1] if ctx.remote else (base_root.name if base_root else None)
     slug = project or (slugify(base) if base else None)
     t = ctx.dir_setting
     if ("{project}" in t and not slug) or (not ctx.repo_root and not os.path.isabs(os.path.expanduser(t))):
         return
-    ctx.vault = expand_dir(t, slug, ctx.repo_root)
+    ctx.vault = expand_dir(t, slug, base_root)
     if not (ctx.vault / "_meta.json").exists():
         ctx.slug = slug
         return
@@ -821,7 +830,7 @@ def create_project(ctx: Ctx) -> bool:
         remotes.append(ctx.remote)
     meta["remotes"] = remotes
     if not is_pseudo(ctx.slug):
-        register_path(meta, ctx.repo_root or ctx.cwd)
+        register_path(meta, ctx.main_root or ctx.repo_root or ctx.cwd)
     write_meta(pdir, meta)
     for folder in FOLDERS.values():
         (pdir / folder).mkdir(parents=True, exist_ok=True)

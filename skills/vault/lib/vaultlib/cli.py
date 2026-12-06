@@ -97,8 +97,8 @@ def cmd_resolve(args) -> int:
             raise SystemExit("vault: not inside a git repo and no --project given")
         created = core.create_project(ctx)
         saved = None
-        if args.vault_dir and args.save != "none" and core.dir_setting(ctx.repo_root)[0] != args.vault_dir:
-            saved = str(core.save_dir_setting(args.save, ctx.repo_root, args.vault_dir))
+        if args.vault_dir and args.save != "none" and core.dir_setting(ctx.repo_root, main_root=ctx.main_root)[0] != args.vault_dir:
+            saved = str(core.save_dir_setting(args.save, ctx.main_root or ctx.repo_root, args.vault_dir))
         data = {**ctx.to_dict(), "created": created, "saved_setting": saved}
     print(json.dumps(data, indent=2))
     return 0
@@ -144,6 +144,8 @@ def cmd_status(args) -> int:
     print(f"Vault:    {_where(ctx)}")
     if ctx.repo_root:
         print(f"Repo:     {ctx.repo_root}  [{ctx.remote or 'no remote'}]")
+        if ctx.main_root and ctx.main_root != ctx.repo_root:
+            print(f"Main:     {ctx.main_root}  (linked worktree)")
         on = f"branch {ctx.branch}" if ctx.branch else "detached HEAD"
         print(f"Target:   {ctx.target} @ {_short(ctx.target_sha)}  ({on}; HEAD matches target: "
               f"{'yes' if ctx.head_matches_target else 'no'})")
@@ -552,7 +554,7 @@ def cmd_commit(args, ctx: core.Ctx = None) -> int:
         if stamp:
             details.append(f"verified {len(set(stamp))} note(s) at {ctx.target} @{_short(ctx.target_sha)}")
         meta = core.read_meta(ctx.project_dir)
-        changed_meta = (core.register_path(meta, ctx.repo_root)
+        changed_meta = (core.register_path(meta, ctx.main_root or ctx.repo_root)
                         if ctx.repo_root and not core.is_pseudo(ctx.slug) else False)
         if args.synced:
             meta["last_synced"] = ctx.target_sha

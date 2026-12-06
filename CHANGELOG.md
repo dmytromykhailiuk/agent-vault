@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.4 — 2026-12-06
+
+- A linked git worktree resolves to the project of its main repo. `gitutil.main_worktree_root` returns the first entry
+  of `git worktree list --porcelain` (fallback: the parent of the common git dir). `vault resolve` uses it to match
+  `paths`, to derive the fallback slug, to register a path (`vault resolve --create`, `vault commit`) and to read
+  `.agent-vault*.json` and `.claude/settings*.json` (the worktree's own files first, then the main checkout's), and
+  prints it as `main_root` (`vault status` shows a `Main:` line). `repo_root` stays the worktree, so HEAD, branch and
+  staleness are unchanged. Ordinary repos behave as before.
+
 ## 0.3.3 — 2026-12-01
 
 - `vault graph`: "Open in editor" on code files and "open" in a note's Code refs work again. A toolbar selector picks

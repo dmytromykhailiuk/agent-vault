@@ -1,6 +1,7 @@
 """Thin git helpers. Every call fails soft (returns None / empty) instead of raising."""
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -39,6 +40,32 @@ def git_dir(cwd) -> Path | None:
     """The common git dir (shared by every worktree), which holds info/exclude."""
     p = out(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir")
     return Path(p) if p else None
+
+
+def main_worktree_root(path) -> Path | None:
+    """Root of the main checkout of the repo containing `path`. A main checkout, a submodule or a separate-git-dir
+    repo (git dir == common dir) is its own toplevel; a linked worktree resolves to the first non-bare entry of
+    `git worktree list`, else the parent of a `.git` common dir, else its own toplevel."""
+    so = out(path, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir")
+    lines = so.splitlines() if so else []
+    if len(lines) < 3 or not lines[0]:
+        return None
+    top, gdir, common = (os.path.realpath(x) for x in lines[:3])
+    if gdir == common:
+        return Path(top)
+    wl = out(path, "worktree", "list", "--porcelain")
+    if wl:
+        entries = [e.splitlines() for e in wl.split("\n\n") if e.strip()]
+        for entry in entries:
+            if "bare" in entry:
+                continue
+            first = entry[0]
+            if first.startswith("worktree ") and first[9:].strip():
+                return Path(os.path.realpath(first[9:].strip()))
+            break
+    if os.path.basename(common) == ".git":
+        return Path(os.path.dirname(common))
+    return Path(top)
 
 
 def remote_url(root) -> str:

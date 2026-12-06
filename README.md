@@ -114,6 +114,12 @@ The vault dir is a path template; the first hit wins:
 is a **shared** vault: one git repo and one Obsidian vault for every project. Anything else is a **per-repo** vault
 (e.g. `docs/vault`), committed by you together with the code.
 
+**Git worktrees.** A linked worktree (`git worktree add …`, in `<repo>/.worktrees/<slug>` or anywhere else) resolves to
+the project of its main checkout: the main checkout is the first entry of `git worktree list` (`vault resolve` prints
+it as `main_root`). It is used to match `paths`, to name a new project, to register a path and to look for the repo
+config in 2 and 3 (the worktree's own files first, then the main checkout's). HEAD, the branch and staleness still
+come from the worktree.
+
 ```
 <vault_dir>/
   index.md  glossary.md  log.md  _meta.json
